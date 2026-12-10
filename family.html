@@ -129,9 +129,7 @@ function flPick(d0){try{const c=JSON.parse(FL.get('fl_data')||'null');if(c&&(!d0
 async function flDec(e,pin){const b=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),te=new TextEncoder();
  const k0=await crypto.subtle.importKey('raw',te.encode(pin),'PBKDF2',false,['deriveKey']);
  const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b(e.salt),iterations:e.iter,hash:'SHA-256'},k0,{name:'AES-GCM',length:256},false,['decrypt']);
- const p=await crypto.subtle.decrypt({name:'AES-GCM',iv:b(e.iv)},k,b(e.ct));
- // e.z (23.11.2026): gzipped before encrypting, ~1 MB -> a fraction
- return JSON.parse(await (e.z?new Response(new Blob([p]).stream().pipeThrough(new DecompressionStream('gzip'))):new Response(p)).text())}
+ return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b(e.iv)},k,b(e.ct))))}
 function flAsk(msg){return new Promise(ok=>{const o=document.createElement('div');
  o.style.cssText='position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:rgba(11,24,40,.92);padding:16px';
  o.innerHTML=`<form style="background:var(--panel);border:1px solid var(--line);padding:20px;max-width:320px;width:100%;display:grid;gap:10px">
@@ -146,21 +144,15 @@ const SS={get:k=>{try{return sessionStorage.getItem(k)}catch(e){return null}},se
 // refresh shows up at once); falls back to the raw URL if the API is unreachable or rate-limited (60/hour).
 async function flGet(){if(window.FL_API){try{const r=await fetch(FL_API,{cache:'no-store',headers:{Accept:'application/vnd.github.raw'}});if(r.ok)return r}catch(e){}}
  return fetch(FL_URL+'?t='+Date.now(),{cache:'no-store'})}
-async function flLock(d){
- // 23.11.2026 (user: app slow to open): the file was fetched just before this reload - no second download
- if(d&&SS.get('fl_fresh')){SS.set('fl_fresh','');return}
- // download while the PIN is typed (the PIN box used to wait for the whole file)
- const load=async()=>{let e=null;
-  try{const r=await flGet();if(r.ok){e=await r.json();FL.set('fl_enc',JSON.stringify(e))}}catch(err){}
-  if(!e)try{e=JSON.parse(FL.get('fl_enc')||'null')}catch(err){}
-  return e};
- let got=load();
- if(d){const e=await got;if(!e||e.ts<=(d.generated_ts||0))return;   // unlocked this session: just pick up newer figures
-  try{SS.set('fl_data',JSON.stringify(await flDec(e,SS.get('fl_pin'))));SS.set('fl_fresh','1');location.reload()}catch(err){}return}
+async function flLock(d){let e=null;
+ try{const r=await flGet();if(r.ok){e=await r.json();FL.set('fl_enc',JSON.stringify(e))}}catch(err){}
+ if(!e)try{e=JSON.parse(FL.get('fl_enc')||'null')}catch(err){}
+ if(!e)return;
+ if(d){if(e.ts<=(d.generated_ts||0))return;   // unlocked this session: just pick up newer figures
+  try{SS.set('fl_data',JSON.stringify(await flDec(e,SS.get('fl_pin'))));location.reload()}catch(err){}return}
  let msg='Enter the family PIN';
- for(;;){const pin=await flAsk(msg);const e=await got;
-  if(!e){msg='No figures yet - check the internet and enter the PIN again';got=load();continue}
-  try{const x=await flDec(e,pin);SS.set('fl_pin',pin);SS.set('fl_data',JSON.stringify(x));SS.set('fl_fresh','1');location.reload();return}
+ for(;;){const pin=await flAsk(msg);
+  try{const x=await flDec(e,pin);SS.set('fl_pin',pin);SS.set('fl_data',JSON.stringify(x));location.reload();return}
   catch(err){msg='Wrong PIN, try again'}}}
 async function flUpdate(d){if(!window.FL_URL)return;
  if(window.FL_LOCK)return flLock(d);
@@ -197,7 +189,7 @@ const CI={'EMI':'bank','Credit card payment':'wallet','Investment':'chart','Insu
 const ic=k=>`<span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[CI[k]||k]||P.rupee}"/></svg></span>`;
 
 // one list of every transaction, each with its classification
-const OCLS={'Paid to Murali (Jothi)':'CBE House','Landowners - land money':'Landowners - land money','Loan interest (10K/month)':'Loan interest (10K/month)','Landowners - their expenses':'Landowners - their expenses','Other vendors':'CBE House','Loan interest & charges':'Home loan interest','IOB jewel loan repayments':'EMI','IOB gold loan & bank charges':'Gold loan interest & charges',
+const OCLS={'Paid to Murali (Jothi)':'CBE House','Landowners - land money':'Landowners - land money','Loan interest (10K/month)':'Loan interest (10K/month)','Landowners - their expenses':'Landowners - their expenses','Other vendors':'CBE House','Loan interest & charges':'Home loan interest','IOB jewel loan repayments':'EMI',
  'Palani taken':'Taken out (Palani)','Palani personal':'Household expenses','Awaiting decision':'To decide','Other withdrawals':'To decide','Thottam (Palani)':'Ammapatti thottam'};
 const thotIds=new Set(D.thot_ids||[]),txIds=new Set(),T=[];
 // thottam comes from thot_rows (the thottam list), so the same payments are not taken twice from tx
@@ -213,10 +205,7 @@ const isSpend=t=>!t.inn&&!t.rr&&t.c!=='Credit card payment';
 // 13.11.2026: a payee made thottam by your choice is also in tx (with its dropdown) - show it once
 (D.thot_rows||[]).forEach(r=>{if(!txIds.has(r[5]))T.push({d:r[0],a:r[1],p:r[2],v:r[3],c:'Ammapatti thottam',n:r[4]||''})});
 (D.recent||[]).forEach(r=>T.push({d:r[0],a:r[1],p:r[2],v:r[3],c:r[5]||'Not yet in a statement',n:'from bank alert / SMS',md:r[4]||'Bank',
- ck:r[6]?'alert:'+r[6]:r[2]==='Not named in alert'?'':'payee:'+r[2],co:'spend'}));  // 22.11.2026: a choice here = this payment only
-// 22.11.2026 (user): Murali's initial money - money in, shown apart from the loan; linked = its bank credit
-(D.murali_initial||[]).forEach(r=>T.push({d:r[0],a:r[1],p:r[2],v:r[3],c:'Murali initial money',inn:true,n:r[4]?'bank: '+r[4]:'cash / account not read'}));
-(D.cbe_manual||[]).forEach(r=>T.push({d:r[0],a:r[1],p:r[2],v:r[3],c:'CBE House',n:"from Santhiya's sheet - no bank row yet"}));
+ ck:r[2]==='Not named in alert'?'':'payee:'+r[2],co:'spend'}));
 (D.income||[]).forEach(r=>T.push({d:r[0],a:r[1],p:r[4]||'Salary',v:r[2],c:r[4]||'Salary',inn:true,n:r[3]||''}));
 // 17.11.2026: home-loan disbursements seen only in Canara SMS so far (already inside D.loan_bank)
 (D.loan_prov||[]).forEach(r=>T.push({d:r[0],a:'Canara home loan',p:'Home loan disbursement',v:r[1],c:'Home loan received',inn:true,n:'from Canara SMS - provisional until the statement'}));
@@ -286,8 +275,7 @@ let qt;$('x-q').oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{X.lim=150;drawT
 // ---------------- Loans (summary; tap opens the payments behind it)
 const L=D.loans||{},h=L.home||{received:0,interest:0,sanction:0,int_rows:[]},JL=(L.jl||[]).filter(l=>l.active);
 const gold=sum(L.gold||[],r=>r[1]),hdfc=L.hdfc||[],od=L.od||[];
-const MAN=L.manual||[];  // 22.11.2026 (user): liabilities typed in the Excel (money owed to family / friends)
-const owe=h.received+sum(hdfc,x=>x.outstanding)+sum(od,x=>x.amount)+gold+sum(JL,l=>l.amt)+sum(MAN,x=>+x.value||0);
+const owe=h.received+sum(hdfc,x=>x.outstanding)+sum(od,x=>x.amount)+gold+sum(JL,l=>l.amt);
 const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));return t=>s.has(t.d+'|'+Math.round(t.v))};
 (()=>{$('l-tot').textContent=inr(owe);$('l-note').textContent=`${2+hdfc.length+od.length+JL.length} loans and overdrafts`;
  const now=new Date(),mon=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`,emiM=T.filter(t=>t.c==='EMI'&&t.d.startsWith(mon));
@@ -298,7 +286,6 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
  od.forEach(x=>r+=li('wallet',x.name,'overdrawn, as on '+fd(x.date),inr(x.amount),'',()=>openTx(x.name,t=>t.a===x.name.replace(/ overdraw*.*$/i,''))));
  if(gold)r+=li('gift','Gold loan Canara bank','Palani, assumed unpaid',inr(gold),'',()=>openTx('Gold loan',null,'Gold loan received'));
  const JN={'4356':'Santhiya Gold loan IOB','4355':'Gold loan Sithambaram'};  // user's names, 13.11.2026
- MAN.forEach(x=>r+=li('wallet',x.name,x.note||'typed in the Excel',x.value==null?'—':inr(x.value),''));
  JL.forEach(l=>r+=li('gift',JN[l.ref]||'IOB jewel loan …'+l.ref,'IOB …'+l.ref+' in '+l.who+"'s account, taken "+fd(l.date),inr(l.amt),inr(l.paid)+' paid',()=>openTx('IOB jewel loans',keyset(L.jewel||[]))));
  // 13.11.2026 (user): 'Hdfc Bank (..)' ACH lines are the same EMIs as the HDFC loans above - not shown twice.
  // A lender with no payment in the 60 days before the newest statement is taken as closed: folded at the bottom.
@@ -341,8 +328,7 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
   dues.map(r=>hap('bank',(r.amount?inr(r.amount)+' · ':'')+esc(r.what),'Due '+fd(r.due)+(dIn(r)===0?' (today)':` (in ${dIn(r)} day${dIn(r)===1?'':'s'})`),()=>{})).join('')+
   (decN?hap('q',decN+' items to decide','Pick a tag so they are counted right',()=>openTx('',null,'To decide')):'')+
   hap('rupee','Paid today '+inr(sum(tod,t=>t.v)),tod.length+' payment'+(tod.length===1?'':'s')+' so far',()=>{X.md='';openTx('Paid today',t=>t.d===today&&isSpend(t))});
- // 22.11.2026 (user): every row tagged CBE counts - statements, your choices on payments (e.g. ₹88K Thangam), alerts, manual
- const paidCBE=sum(T.filter(t=>['CBE House','CBE Project'].includes(t.c)&&!t.inn&&!t.rr),t=>t.v),PJ={p:null,m:'actual'};
+ const VEND=['Paid to Murali (Jothi)','Other vendors'],paidCBE=sum(D.tx.filter(t=>VEND.includes(t.o)),t=>t.v),PJ={p:null,m:'actual'};
  // 16.11.2026 (user): Palani consumed (CBE) = home loan taken - given to Murali (incl. vendor payments)
  // 21.11.2026 (user): landowner money (₹50L, via Murali) also leaves the loan; cash rows come from Santhiya's sheet
  const landBank=sum(T.filter(t=>t.c==='Landowners - land money'),t=>t.v),landCash=sum((D.land_manual||[]).filter(r=>r[1]>=25000),r=>r[1]),landPaid=landBank+landCash;
@@ -367,11 +353,11 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
     li('wallet','Credit card bills',"the swipes are already in this month's spend",inr(bills),'',()=>ot('','',null,'Credit card payment',mon))},
   // 13.11.2026 (user): Projects = pick a project first; inside, Plan (budget) | Actual (what the statements show)
   projects:()=>{const PL=D.plan||{},cbeP=sum(PL.cbe||[],r=>r[3]),thP=sum(PL.thot||[],r=>r[1]),thA=sum(T.filter(t=>t.c==='Ammapatti thottam'),t=>t.v);
-   if(!PJ.p)return li('build','CBE House','Coimbatore',inr(paidCBE),'paid so far',()=>{PJ.p='cbe';PJ.m='actual';draw()})+
-    li('leaf','Ammapatti thottam','tracking only',inr(thA),'spent so far',()=>{PJ.p='thot';PJ.m='actual';draw()});
+   if(!PJ.p)return li('build','CBE House',cbeP?'plan '+inr(cbeP):'Coimbatore',inr(paidCBE),'paid so far',()=>{PJ.p='cbe';PJ.m='actual';draw()})+
+    li('leaf','Ammapatti thottam',thP?'plan '+inr(thP):'tracking only',inr(thA),'spent so far',()=>{PJ.p='thot';PJ.m='actual';draw()});
    const head=`<div class="chips" role="group" aria-label="Plan or actual" style="padding:12px 12px 4px">`+
     `<button ${go(()=>{PJ.p=null;draw()})}>‹ All projects</button>`+
-    `</div>`;  // 22.11.2026 (user): no Plan view in the app for now - actual only (plan -> transactions to be built properly later)
+    [['plan','Plan'],['actual','Actual']].map(([k,l])=>`<button aria-pressed="${PJ.m===k}" ${go(()=>{PJ.m=k;draw()})}>${l}</button>`).join('')+`</div>`;
    if(PJ.p==='cbe'&&PJ.m==='plan'){
     // editable budget (13.11.2026): own edits show at once (kept with the other choices), everyone else's after the PC applies them
     let o={};try{o=JSON.parse(localStorage.getItem('fl_dec')||'{}')}catch(e){}
@@ -392,26 +378,19 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
    // 21.11.2026 (user): received from bank -> given to Murali & vendors -> landowners -> difference held by Palani
    // 21.11.2026 (user): total investment (Palani + Murali + bank loan), then where the loan went; Canara interest apart
    const FU=D.cbe_funding||[],fuT=sum(FU,f=>f[1]),intPaid=(D.loans&&D.loans.home||{}).interest||0;
-   // 22.11.2026 (user's layout): total spent -> loan received -> spent from loan (its parts below) -> Palani's share; approvals + Murali apart
-   // 22.11.2026 (user): short Cr / L for easy reading; a tap opens the rows, or shows the exact rupees where there are no rows
-   const spent=paidCBE+landPaid+intPaid,appr=(FU.find(f=>/approvals/.test(f[0]))||[0,0])[1];
-   const cr=v=>{const a=Math.abs(v),t=a>=1e7?(a/1e7).toFixed(2)+' Cr':(a/1e5).toFixed(2)+' L';return(v<0?'−':'')+'₹'+t};
-   const ex=k=>PJ.x===k,tg=k=>()=>{PJ.x=ex(k)?null:k;draw()};  // tap to show / hide the exact figure
-   const row=(icon,k,title,sub,v,f,inn)=>li(icon,title,sub,cr(v),'',f||tg(k),inn)+(ex(k)?`<p class="dim small" style="padding:0 16px 8px;text-align:right">${inr(v)}</p>`:'');
-   if(PJ.p==='cbe')return head+`<div class="tot"><span>Total money spent on project</span><b ${go(tg('tot'))}>${ex('tot')?inr(spent+appr):cr(spent+appr)}</b></div>`+
-    `<p class="dim small" style="padding:0 16px 6px">Spent from the loan + Palani's approvals. Murali's initial money is shown apart. Tap any figure for details.</p>`+
-    row('bank','loan','Loan received from bank','Canara home loan',D.loan_bank,()=>openTx('',null,'Home loan received'),true)+
-    row('build','spent','Spent on CBE house from loan','vendors + landowners + Canara interest',spent,()=>openTx('',null,'CBE House'))+
-    row('out','pal','Spent by Palani from loan','loan received − spent on CBE house',(D.loan_bank||0)-spent)+
-    FU.map(([n,v],i)=>row('rupee','fu'+i,n,/Murali/.test(n)?(D.murali_initial||[]).length+' receipts · tap for the list':'outside the loan',v,/Murali/.test(n)?()=>openTx('',null,'Murali initial money'):null)).join('')+
-    `<div class="tot"><span>Spent for CBE house from loan, by part</span><b>${cr(spent)}</b></div>`+
-    row('build','mv','Murali & vendors',cr(D.contract-paidCBE)+' still to pay Murali',paidCBE,()=>openTx('',null,'CBE House'))+
-    row('build','land','Landowners',`bank ${cr(landBank)}${landCash?` + cash ${cr(landCash)}`:''} · of ₹50L, ${cr(5000000-landPaid)} to go`,landPaid,()=>openTx('',null,'Landowners - land money'))+
-    row('bank','int','Canara interest','CBE House loan (Visalakshi)',intPaid,()=>openTx('',null,'Home loan interest'))+
-    `<p class="dim small" style="padding:6px 16px 14px">Not in these figures: landowner loan interest (₹10K/month, Palani's own) and landowners' own expenses ${cr(landExp)}.</p>`;
+   if(PJ.p==='cbe')return head+`<div class="tot"><span>Total investment</span><b>${inr(fuT)}</b></div>`+
+    FU.map(([n,v])=>li(n==='Bank loan'?'bank':'rupee',n,fuT?(v/fuT*100).toFixed(1)+'% of the investment':'',inr(v),'')).join('')+
+    `<div class="tot"><span>Spent on the project</span><b>${inr(paidCBE+landPaid)}</b></div>`+
+    `<div class="tot"><span>Received from bank</span><b>${inr(D.loan_bank)}</b></div>`+
+    li('bank','Home loan received','Canara',inr(D.loan_bank),D.loan_sanction?'of '+inr(D.loan_sanction):'',()=>openTx('',null,'Home loan received'),true)+
+    li('build','Given to Murali & vendors',cbeP?'budget '+inr(cbeP):'',inr(paidCBE),inr(D.contract-paidCBE)+' still to pay Murali',()=>openTx('',null,'CBE House'))+
+    li('build','Paid to landowners',`bank ${inr(landBank)} + cash per Santhiya's sheet ${inr(landCash)}`,inr(landPaid),'of ₹50L · '+inr(5000000-landPaid)+' to go',()=>openTx('',null,'Landowners - land money'))+
+    li('out','Spent by Palani','loan received − Murali & vendors − landowners',inr(consumed),'',()=>openTx('',null,'Home loan received'))+
+    li('bank','Canara interest paid so far','CBE House loan only, not in the figures above',inr(intPaid),'')+
+    `<p class="dim small" style="padding:6px 16px 14px">Kept apart from the land money: loan interest (₹10K/month) ${inr(landInt)}, and money for the landowners' own expenses (under ₹25K) ${inr(landExp)}.</p>`;
    if(PJ.m==='plan')return head+`<div class="tot"><span>Ammapatti · budget</span><b>${inr(thP)}</b></div>`+
-    ((PL.thot||[]).map(([n,cost,paid,bal,st])=>li('leaf',n,st,inr(cost),inr(paid)+' paid')  /* 22.11.2026 (user): no 'still to pay' until a proper list */).join('')||
-     '<p class="dim" style="padding:20px">Thottam plan list to be prepared.</p>')+
+    ((PL.thot||[]).map(([n,cost,paid,bal,st])=>li('leaf',n,st+(bal>0?' · '+inr(bal)+' balance':''),inr(cost),inr(paid)+' paid')).join('')||
+     '<p class="dim" style="padding:20px">No plan found - keep the "Thottam" sheet in Downloads\\2026 expenses.xlsx.</p>')+
     `<div class="tot"><span>Paid per your sheet</span><b>${inr(sum(PL.thot||[],r=>r[2]))}</b></div>`;
    return head+`<div class="tot"><span>Ammapatti · actual</span><b>${inr(thA)}</b></div>`+
     li('leaf','Thottam payments','from the bank statements',inr(thA),thP?'budget '+inr(thP):'',()=>openTx('',null,'Ammapatti thottam'))},
