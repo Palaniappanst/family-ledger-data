@@ -180,7 +180,14 @@ if(!D)throw new Error('waiting for the PIN');
 const inr=x=>{const n=Math.round(Math.abs(x)),s=n.toString();const o=s.length>3?s.slice(0,-3).replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+s.slice(-3):s;return(x<0?'−':'')+'₹'+o};
 const fd=s=>s?new Date(s+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'';
 const xMon=m=>new Date(m+'-01T00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'});
-function restartUp(){let m='Tap this in the app on the phone that runs the updater.';try{if(window.AndroidBridge&&AndroidBridge.restartUpdater)m=AndroidBridge.restartUpdater()}catch(e){}alert(m)}
+// 20.12.2026 (user: "dead end without knowing what happened"): after the tap the button keeps saying what is going on -
+// phone_run.sh now notifies "Update started" at once; new figures reload this page (flLock); none in time = say so
+function restartUp(){let m='Tap this in the app on the phone that runs the updater.';try{if(window.AndroidBridge&&AndroidBridge.restartUpdater)m=AndroidBridge.restartUpdater()}catch(e){}
+ const b=$('restart');if(!/^Updater restarted/.test(m)){alert(m);return}
+ b.disabled=true;b.textContent='Starting… a Termux notification "Update started" should come within 1 minute';let n=0;
+ const iv=setInterval(()=>{n++;try{flLock(D)}catch(e){}   // newer figures -> page reloads with the new time on top
+  if(n===4)b.textContent='Updating… no "Update started" notification? Termux did not start - open Termux and run: sv-enable crond; sshd';
+  if(n>=30){clearInterval(iv);b.disabled=false;b.textContent='⟲ Restart updater (no new figures in 15 min - open Termux and run: sv-enable crond; sshd)'}},30000)}
 const $=id=>document.getElementById(id),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
 $('upd').textContent='Updated '+D.generated;
