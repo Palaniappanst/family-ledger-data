@@ -90,6 +90,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
 </style></head><body><main>
 <div class="tab" id="t-home"><div class="top"><div class="brand"><span>Kudumba Kanakku</span><small id="upd"></small></div>
  <button id="refresh" class="refresh" aria-label="Read new SMS and mail now">↻ Refresh</button>
+ <button id="restart" class="refresh" aria-label="Restart the updater on the phone">⟲ Restart updater</button>
  <div class="lbl">We own</div><div class="big" id="h-own"></div><div class="note" id="h-note"></div><button class="strip" id="h-owe"></button></div>
  <h2>What's happening</h2><div id="h-hap"></div>
  <h2>Summary</h2><div class="chips" id="h-chips" role="group" aria-label="Summary view"></div><div class="card" id="h-list"></div>
@@ -179,6 +180,7 @@ if(!D)throw new Error('waiting for the PIN');
 const inr=x=>{const n=Math.round(Math.abs(x)),s=n.toString();const o=s.length>3?s.slice(0,-3).replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+s.slice(-3):s;return(x<0?'−':'')+'₹'+o};
 const fd=s=>s?new Date(s+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'';
 const xMon=m=>new Date(m+'-01T00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'});
+function restartUp(){let m='Tap this in the app on the phone that runs the updater.';try{if(window.AndroidBridge&&AndroidBridge.restartUpdater)m=AndroidBridge.restartUpdater()}catch(e){}alert(m)}
 const $=id=>document.getElementById(id),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
 $('upd').textContent='Updated '+D.generated;
@@ -337,7 +339,7 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
  // 21.11.2026: figures older than 2h = the phone that makes them is off; dues in the next 10 days
  const stale=Date.now()/1000-(D.generated_ts||0)>7200,dIn=r=>Math.round((new Date(r.due+'T00:00')-new Date(today+'T00:00'))/864e5);
  const dues=(D.reminders||[]).filter(r=>dIn(r)>=0&&dIn(r)<=7);  // 11.12.2026 (user): next one week
- $('h-hap').innerHTML=(stale?hap('q','Figures may be out of date','Last updated '+D.generated+'. The phone that updates them may be off or without internet. Tap to restart the updater.',()=>{/* 19.12.2026 (user): restart button */let m='Tap this in the app on the phone that runs the updater.';try{if(window.AndroidBridge&&AndroidBridge.restartUpdater)m=AndroidBridge.restartUpdater()}catch(e){}alert(m)}):'')+
+ $('h-hap').innerHTML=(stale?hap('q','Figures may be out of date','Last updated '+D.generated+'. The phone that updates them may be off or without internet. Tap to restart the updater.',restartUp):'')+
   dues.map(r=>hap('bank',(r.amount?inr(r.amount)+' · ':'')+esc(r.what),'Due '+fd(r.due)+(dIn(r)===0?' (today)':` (in ${dIn(r)} day${dIn(r)===1?'':'s'})`),()=>{})).join('')+
   (decN?hap('q',decN+' items to decide','Pick a tag so they are counted right',()=>openTx('',null,'To decide')):'')+
   hap('rupee','Paid today '+inr(sum(tod,t=>t.v)),tod.length+' payment'+(tod.length===1?'':'s')+' so far',()=>{X.md='';openTx('Paid today',t=>t.d===today&&isSpend(t))});
@@ -467,6 +469,7 @@ const keyset=rows=>{const s=new Set(rows.map(r=>r[0]+'|'+Math.round(r[1])));retu
  $('decclear').onclick=()=>{dec={};save();document.querySelectorAll('select[data-dk]').forEach(s=>{s.value='';s.closest('.row').classList.remove('done')});$('decout').hidden=true};
  // ↻ Refresh (13.11.2026): phone pushes its SMS + a refresh request (web: the request only); the PC job runs
  // at once (mail + SMS + figures); this page then checks every 30 s and reloads itself when newer figures land
+ $('restart').onclick=restartUp;
  $('refresh').onclick=async()=>{const b=$('refresh');b.disabled=true;b.textContent='Requesting…';let ok=false;
   if(online&&AndroidBridge.refreshNow){try{ok=AndroidBridge.refreshNow()}catch(e){}}
   else ok=!(await webPush('refresh\n','refresh/web-'+Date.now()+'.txt'));
